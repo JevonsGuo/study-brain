@@ -1,6 +1,6 @@
 {
   "name": "study-brain",
-  "version": "1.0.18",
+  "version": "2.0.0",
   "private": true,
   "scripts": {
     "dev": "npm run dev --prefix sharon-study-app",

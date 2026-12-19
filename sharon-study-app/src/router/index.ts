@@ -42,20 +42,6 @@ const router = createRouter({
       name: 'Timer',
       component: () => import('../views/Timer/index.vue'),
     },
-    {
-      path: '/brain-gym',
-      name: 'BrainGym',
-      component: () => import('../views/BrainGym/index.vue'),
-    },
-    {
-      path: '/resources',
-      name: 'ResourceHub',
-      component: () => import('../views/ResourceHub/index.vue'),
-    },
-    {
-      path: '/games',
-      redirect: '/brain-gym',
-    },
 
     // 历史路径平滑重定向 (保证老链接与书签 100% 兼容)
     {
@@ -74,17 +60,6 @@ const router = createRouter({
       redirect: (to) => ({
         path: `/subjects/${to.params.subject}`,
         query: { tab: 'knowledge', book: to.params.book },
-      }),
-    },
-    {
-      path: '/wrong-book',
-      redirect: { path: '/subjects', query: { tab: 'wrong-book' } },
-    },
-    {
-      path: '/wrong-book/:subject',
-      redirect: (to) => ({
-        path: `/subjects/${to.params.subject}`,
-        query: { tab: 'wrong-book' },
       }),
     },
   ],

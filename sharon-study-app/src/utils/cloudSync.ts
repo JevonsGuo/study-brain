@@ -19,7 +19,6 @@ export interface SyncStats {
   wrongItems?: number
   plans?: number
   timerRecords?: number
-  gameRecords?: number
   userName?: string
 }
 

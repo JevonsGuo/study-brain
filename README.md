@@ -1,15 +1,15 @@
 # 智学大脑 (Study Brain) 🧠
 
 > **面向高考与自律提升的个人全功能智学空间 · 跨平台私有化学习工作台**  
-> 纯客户端零成本运行（IndexedDB 本地私有数据引擎） + 集中式双模架构（Express + SQLite）  
+> 纯客户端零成本运行（IndexedDB 本地私有数据引擎） + Cloudflare Pages Functions 边缘无服务器能力  
 > 一次代码提交，多端全自动同步部署（GitHub Pages / Cloudflare Pages / Google Cloud / Ubuntu VPS）
 
 [![GitHub Pages Deployment](https://github.com/JevonsGuo/study-brain/actions/workflows/deploy.yml/badge.svg)](https://github.com/JevonsGuo/study-brain/actions/workflows/deploy.yml)
-[![Version](https://img.shields.io/badge/version-1.0.6-blue.svg)](sharon-study-app/package.json)
+[![Version](https://img.shields.io/badge/version-2.0.0-blue.svg)](sharon-study-app/package.json)
 [![Vue](https://img.shields.io/badge/Vue-3.5-brightgreen.svg)](https://vuejs.org/)
 [![Vite](https://img.shields.io/badge/Vite-8.2-646CFF.svg)](https://vitejs.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0-blue.svg)](https://www.typescriptlang.org/)
-[![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB%20%2B%20SQLite-orange.svg)]()
+[![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB-orange.svg)]()
 
 ---
 
@@ -25,13 +25,13 @@
   - **Google Cloud Platform (GCP)**：生产级 Nginx 静态优化与 Gzip 深度压缩
   - **自建 Ubuntu 服务器**：自动化拉取、生产备份与热重载
 - 🔄 **端到端加密极速跨设备云端同步 (AES-256-GCM)**：
-  无需下载任何 App、无需注册任何第三方网盘。浏览器端原生高强度对称加密（PBKDF2 + AES-256-GCM），零知识存储；凭同步口令跨手机/平板/电脑秒级漫游，后台每 30 分钟静默同步；同时支持全量学习数据一键导出与导入离线 JSON 文件。
+  无需下载任何 App、无需注册任何第三方网盘。浏览器端原生高强度对称加密（PBKDF2 + AES-256-GCM），零知识存储；采用**换机/按需主动触发**策略并内置**本地数据指纹防重拦截**，避免重复写入耗尽配额；凭同步口令跨手机/平板/电脑秒级恢复，同时支持全量学习数据一键导出与导入离线 JSON 文件。
+- 📲 **PWA 原生应用体验**：
+  支持安装至手机、平板与桌面主屏幕，内置 Service Worker 缓存与更新提示，提供接近原生 App 的全屏沉浸学习体验。
 - 🎨 **学生量身定制系统**：
-  新用户首次访问智能呼出入驻向导，输入学生昵称、学段与励志座右铭，全站动态生成专属空间名称（如“子涵 的学习大脑”），随处支持一键 ✏️ 即时修改。
+  新用户首次访问智能呼出入驻向导，输入学生昵称与学段，全站动态生成专属空间名称（如“子涵 的学习大脑”），随处支持一键 ✏️ 即时修改。
 - 📚 **权威分层学科与词汇体系**：
-  汇聚高考 9 大学科核心考点大纲、仿真真实课本装订的 3D 教材书架、开阔双栏阅读器；配备从高考核心到 GRE 核心三千词的 6 大词库（22,000+ 词条），全面支持艾宾浩斯间隔记忆。
-- 🎮 **沉浸式脑力工坊 (Brain Gym)**：
-  纯原生 Vue 3 构建的 8 款高品质自研益智对局（零外部广告/零网络风险）：舒尔特方格、2048、经典数独、数字华容道、见缝插针、经典扫雷、记忆翻牌与汉诺塔。
+  汇聚高考 9 大学科核心考点大纲（396 个考点，全 50 册上海版教材无空白）、仿真真实课本装订的 3D 教材书架、开阔双栏阅读器；配备从高考核心到 GRE 核心三千词的 6 大词库（20,584 词条），全面支持艾宾浩斯间隔记忆。
 
 ---
 
@@ -45,8 +45,8 @@
 | **UI 组件库** | Element Plus + Icons Vue | 现代化沉浸式界面，全深色/浅色自适应主题 |
 | **公式与图表** | KaTeX + ECharts 6 | 学科公式实时排版、模拟考试多维雷达图与成绩趋势线 |
 | **客户端数据库** | 原生 IndexedDB (`StudyBrainDB`) | 10 大表本地持久化引擎，毫秒级就地读取 |
-| **服务端 (可选)**| Express 5 + better-sqlite3 | 支持私有 NAS / Linux 云主机集中部署双模切换 |
-| **CI/CD** | GitHub Actions + Cloudflare Workers | 自动化编译打包、多端分发与 WebDAV 跨域反代 |
+| **边缘无服务器** | Cloudflare Pages Functions + KV | 零知识加密同步中继 |
+| **CI/CD** | GitHub Actions + Cloudflare Pages | 自动化编译打包、多端分发与边缘函数托管 |
 
 ---
 
@@ -56,37 +56,42 @@
 study-brain/
 ├── .github/workflows/
 │   └── deploy.yml            # GitHub Actions 多端自动化流水线 (支持 master/main)
+├── functions/api/
+│   └── sync/[[path]].ts      # Cloudflare Pages Functions 端到端加密同步边缘接口
 ├── sharon-study-app/         # Web 核心应用
 │   ├── src/
-│   │   ├── views/            # 核心业务页面 (Home, StudyPlan, SubjectHub, WordCard, Timer, BrainGym 等)
+│   │   ├── views/            # 核心业务页面 (Home, StudyPlan, SubjectHub, WordCard, Timer 等)
 │   │   ├── router/           # 路由配置 (Hash 模式，静态平台刷新无 404)
-│   │   ├── stores/           # Pinia 状态树 (userProfile, timer, appConfig)
+│   │   ├── stores/           # Pinia 状态树 (userProfile, timer, appConfig, appVersion)
 │   │   ├── utils/            # 核心工具集
-│   │   │   ├── localDatabase.ts # IndexedDB 本地私有数据引擎 (1000+ 行全功能客户端存储)
+│   │   │   ├── localDatabase.ts # IndexedDB 本地私有数据引擎 (全功能客户端存储)
 │   │   │   ├── api.ts        # 统一客户端 API 路由层 (无感拦截，零延迟就地响应)
+│   │   │   ├── cloudSync.ts  # 按需云端同步服务 (AES-256-GCM 加密与指纹防重)
+│   │   │   ├── crypto.ts     # Web Crypto 加密与口令生成工具
 │   │   │   └── textbookCatalog.ts # 沪教版等高中教材目录与章节索引
-│   │   ├── components/       # 通用组件 (CloudSyncModal, UserOnboardingModal, UserProfileEditModal 等)
-│   │   └── App.vue           # 响应式侧边栏布局、全局主题切换与自动备份调度
-│   ├── functions/api/sync/   # Cloudflare Pages Functions (端到端加密同步边缘接口)
-│   ├── public/               # 静态资源 (音频、高清书皮封面、favicon)
+│   │   ├── components/       # 通用组件 (CloudSyncModal, UserOnboardingModal, PwaInstallPrompt, AboutModal 等)
+│   │   └── App.vue           # 响应式侧边栏布局、全局主题切换与弹窗调度
+│   ├── public/               # 静态资源 (PWA manifest/sw/icons、音频、高清书皮封面、favicon)
 │   └── vite.config.ts        # Vite 编译配置 (base: './' 兼容多级子路径)
 ├── content/                  # 内容数据源 (内容即代码，入 git)
-│   ├── words-default.json    # 高考核心词汇 (763 词)
-│   ├── words-shanghai.json   # 上海高考专属词汇 (3669 词，全域真乱序版)
-│   ├── words-cet6.json       # 大学英语六级拓展词汇 (1183 词)
-│   ├── words-ielts.json      # 雅思核心真题词汇 (4974 词)
-│   ├── words-toefl.json      # 托福学术高频词汇 (6959 词)
-│   ├── words-gre.json        # GRE 核心三千词 (3036 词)
-│   ├── knowledge.json        # 9 大学科知识库考点大纲 (81 个考点，分册分章节)
-│   ├── learning-resources.json # 精品学科学习工具与名校资源 (25 条)
-│   └── version.json          # 数据库版本元数据
+│   ├── words-default.json    # 高考核心词汇
+│   ├── words-shanghai.json   # 上海高考专属词汇
+│   ├── words-cet6.json       # 大学英语六级拓展词汇
+│   ├── words-ielts.json      # 雅思核心真题词汇
+│   ├── words-toefl.json      # 托福学术高频词汇
+│   ├── words-gre.json        # GRE 核心三千词
+│   ├── knowledge.json        # 9 大学科知识库考点大纲 (396 个考点，覆盖全部 50 册上海版教材)
+│   ├── learning-resources.json # 学科阅读器侧栏学习工具与资源 (35 项)
+│   └── version.json          # 数据库版本元数据 (共 20,584 词条)
 └── scripts/
     ├── copy-content-to-public.mjs # 自动化同步 content/ 到 public/content/ 并生成索引
-    ├── dev.sh                # 本地一键启动前后端开发环境
+    ├── bump-version.mjs      # 自动同步升级各 package.json 与 app-version.json
+    ├── generate-pwa-icons.mjs # 生成 PWA 多尺寸图标
+    ├── dev.sh                # 本地一键启动开发环境
     ├── nginx-gcp.conf        # Google Cloud VM Nginx 生产环境模板配置
-    ├── deploy.sh             # Ubuntu 传统服务器部署脚本 (备份 + 同步 + 重启)
-    ├── publish.sh            # 本地一键发布到远端 Linux 服务器
-    └── sync-content.mjs      # content/ -> SQLite 数据库幂等内容同步
+    ├── nginx-ubuntu.conf     # Ubuntu Nginx 纯静态生产环境模板配置
+    ├── deploy.sh             # Ubuntu 服务器部署脚本 (构建同步 + 重载 Nginx)
+    └── publish.sh            # 本地一键发布到远端 Linux 服务器
 ```
 
 ---
@@ -96,7 +101,8 @@ study-brain/
 ### 1. 智学首页 (`/#/home`)
 - **个性化问候**：根据作息时间动态问候（“早上好，子涵”、“晚安，浩然”），直观展示高考倒计时与天气；
 - **自律座右铭**：常驻呈现学生专属冲刺目标与励志格言，支持点击 ✏️ 铅笔随时在线修改；
-- **六大模块快捷入口**：高饱和拟态卡片，支持流畅悬浮缩放动效。
+- **六大模块快捷入口**：高饱和拟态卡片，支持流畅悬浮缩放动效；
+- **自律伴学计数器**：页底轻量展示实时自律伴学学子氛围。
 
 ### 2. 学科中心 (`/#/subjects`)
 - **学科大厅 (Subject Hall)**：涵盖高中 9 大学科（数学、物理、化学、生物、语文、英语、历史、地理、政治），动态统计考点收录量与错题靶向数；
@@ -104,11 +110,11 @@ study-brain/
 - **宽屏沉浸双栏阅读器 (Book Reader)**：
   - **左侧（260px）**：结构化章节目录树导航；
   - **右侧（自适应宽栏）**：核心考点流式卡片，KaTeX 矢量公式高清排版、易错技巧 Tips、形象思维图景 Visual Desc，以及 B 站名师精讲视频一键展开播放；
-  - **考点笔记与错题互联**：每一条考点均可撰写私有心得笔记，一键联动对应错题；
+  - **考点笔记**：每一条考点均可撰写私有心得笔记；
   - **右上角资源抽屉 (Drawer)**：平滑滑出 420px 专属学习工具侧栏，包含组卷网、GeoGebra、化学方程式配平等优质站点。
 
 ### 3. 智词工坊 (`/#/word-card`)
-- **6 大分层词库（22,000+ 词条）**：覆盖从高考核心、上海考纲、大学六级到出国留学（雅思/托福/GRE）；
+- **6 大分层词库（20,584 词条）**：覆盖从高考核心、上海考纲、大学六级到出国留学（雅思/托福/GRE）；
 - **丰富 Enrichment 词汇卡片**：音标、中英释义、真题例句、词形变化、同义/反义词、高频搭配、词根词缀剖析与易混辨析；
 - **艾宾浩斯间隔复习算法**：1 → 2 → 4 → 7 → 15 → 30 天记忆周期，掌握度智能晋级；
 - **全键盘与触屏交互**：`Space` 3D 翻转卡片、`←` / `→` 切换前后词、`1`（不认识）/ `2`（已掌握），支持真人原生发音与全库乱序打散。
@@ -123,23 +129,9 @@ study-brain/
   - ☕ 街角咖啡（轻语暖调 · 伴读白噪）
 - **单按钮下拉曲库面板**：折叠收纳，界面干净极简，自习结束后自动弹出学情成果，打卡记录写入专注档案。
 
-### 5. 错题靶向本 (`/#/wrong-items`)
-- 按学科精准收录疑难错题，记录失分原因与详细解析，支持关联考点、重要程度星标与“已掌握/复习中”状态流转。
-
-### 6. 成绩追踪与分析 (`/#/grade-tracker`)
+### 5. 成绩追踪与分析 (`/#/grade-tracker`)
 - 模考多科分数录入，ECharts 绘制总分趋势走势图、各科均衡度雷达图；
 - 紧盯目标院校分数线，分差红涨绿跌一览无余。
-
-### 7. 脑力工坊 (`/#/brain-gym`)
-课间高能思维放松，8 款原创益智对局，纯 Web Audio 音效，支持深浅主题：
-1. ⚡ **舒尔特方格 (Schulte Grid)**：3×3 至 5×5 视觉注意力极速训练；
-2. 🔢 **2048 经典数字**：经典平滑滑动合成与历史最高分追踪；
-3. 🧩 **经典数独 (Sudoku)**：4×4 入门至 9×9 进阶题库，辅助候选数标记；
-4. 🔲 **数字华容道 (Klotski)**：3×3 与 4×4 还原挑战，步数与计时双轨追踪；
-5. 🎯 **见缝插针 (Arrow Wheel)**：动态变速旋转与防碰撞射击；
-6. 💣 **经典扫雷 (Minesweeper)**：首击绝对安全保证、空白连锁揭开、标记插旗与复古数显仪表盘；
-7. 🎴 **记忆翻牌 (Memory Match)**：几何 📐、化学 🧪、双螺旋 🧬 等学霸专属 Emoji 3D 翻牌；
-8. 🗼 **汉诺塔 (Tower of Hanoi)**：3~6 阶多盘堆叠，防呆校验，比对理论最优极限步数 ($2^n - 1$)。
 
 ---
 

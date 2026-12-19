@@ -323,10 +323,8 @@ const handleFileImport = async (e: Event) => {
         <div v-if="lastStats" class="sync-stats-card">
           <div class="stats-title">已同步学情指标</div>
           <div class="status-stats-row">
-            <span class="stat-pill">错题本: {{ lastStats.wrongItems ?? 0 }} 题</span>
             <span class="stat-pill">每日计划: {{ lastStats.plans ?? 0 }} 条</span>
             <span class="stat-pill">专注时长: {{ lastStats.timerRecords ?? 0 }} 次</span>
-            <span v-if="lastStats.gameRecords" class="stat-pill">益智对局: {{ lastStats.gameRecords }} 项纪录</span>
           </div>
         </div>
 

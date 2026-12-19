@@ -1,10 +1,10 @@
 {
-  "database_version": "20260917.9744d8",
-  "content_hash": "9744d8",
-  "updated_at": "2026-09-17 16:42:56",
-  "description": "公共数据库自动版本同步 (收录235个考点、35项学科神器与20584个单词)",
+  "database_version": "20261219.c48d35",
+  "content_hash": "c48d35",
+  "updated_at": "2026-12-19 14:01:11",
+  "description": "公共数据库自动版本同步 (收录396个考点、35项学科神器与20584个单词)",
   "stats": {
-    "knowledge_points": 235,
+    "knowledge_points": 396,
     "learning_resources": 35,
     "total_words": 20584,
     "word_lists": 6

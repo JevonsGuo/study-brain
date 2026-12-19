@@ -12,13 +12,11 @@ import {
   type GaokaoTopic
 } from '../../utils/gaokaoTopics'
 import { subjectEmojis } from '../../utils/subjects'
-import RichQuestionEditor from '../../components/RichQuestionEditor.vue'
 import KnowledgeDrawer from './components/KnowledgeDrawer.vue'
 import {
   ArrowLeft,
   ArrowRight,
   Reading,
-  Notebook,
   Plus,
   RefreshRight,
   Search,
@@ -28,11 +26,8 @@ import {
   Edit,
   Delete,
   VideoPlay,
-  Hide,
-  View,
   FolderOpened,
   Folder,
-  Right,
   TopRight,
   Tools,
   CopyDocument,
@@ -51,20 +46,20 @@ const router = useRouter()
 const appConfig = useAppConfigStore()
 
 // -------------------------------------------------------------
-// 1. 工作台 Tab 切换管理 (核心考点库 vs 错题靶向本)
+// 1. 工作台 Tab 切换管理 (核心考点库 vs 学科工具箱)
 // -------------------------------------------------------------
-const activeTab = ref<'knowledge' | 'wrong-book' | 'resources'>('knowledge')
+const activeTab = ref<'knowledge' | 'resources'>('knowledge')
 
 const syncTabFromRoute = () => {
   const queryTab = route.query.tab as string
-  if (queryTab === 'wrong-book' || queryTab === 'knowledge' || queryTab === 'resources') {
+  if (queryTab === 'knowledge' || queryTab === 'resources') {
     activeTab.value = queryTab
   } else {
     activeTab.value = 'knowledge'
   }
 }
 
-const switchTab = (tab: 'knowledge' | 'wrong-book' | 'resources') => {
+const switchTab = (tab: 'knowledge' | 'resources') => {
   activeTab.value = tab
   router.replace({
     query: {
@@ -95,19 +90,8 @@ interface KnowledgePoint {
   video_url: string
   sort_order: number
   user_note?: string
-}
-
-interface WrongItem {
-  id: number
-  subject: string
-  question: string
-  reason: string
-  mastery_status: 'unmastered' | 'learning' | 'mastered'
-  review_count: number
-  knowledge_point_id?: number | null
-  knowledge_title?: string
-  knowledge_chapter?: string
-  created_at: string
+  tags?: string[]
+  mnemonic?: string
 }
 
 interface LearningResource {
@@ -121,37 +105,30 @@ interface LearningResource {
 }
 
 const points = ref<KnowledgePoint[]>([])
-const wrongItems = ref<WrongItem[]>([])
 const resources = ref<LearningResource[]>([])
 
 const loadingPoints = ref(false)
-const loadingWrong = ref(false)
 
 const loadAllData = async (silent = false) => {
   if (!silent) {
     loadingPoints.value = true
-    loadingWrong.value = true
   }
   try {
-    const [pRes, wRes, rRes] = await Promise.all([
+    const [pRes, rRes] = await Promise.all([
       api.get(`/knowledge?subject=${encodeURIComponent(props.subject)}`),
-      api.get(`/wrong-items?subject=${encodeURIComponent(props.subject)}`),
       api.get(`/learning-resources?subject=${encodeURIComponent(props.subject)}`)
     ])
     points.value = (pRes as KnowledgePoint[]) || []
-    wrongItems.value = (wRes as WrongItem[]) || []
     resources.value = (rRes as LearningResource[]) || []
 
     if (!silent) {
       expandedPointIds.value = new Set()
-      expandedWrongIds.value = new Set()
     }
   } catch (err) {
     console.error('Failed to load subject data', err)
   } finally {
     if (!silent) {
       loadingPoints.value = false
-      loadingWrong.value = false
     }
   }
 }
@@ -168,7 +145,6 @@ watch(() => appConfig.dataVersionCounter, () => {
 const starredPointIds = ref<Set<number>>(new Set())
 const masteredPointIds = ref<Set<number>>(new Set())
 const expandedPointIds = ref<Set<number>>(new Set())
-const expandedWrongOnPointIds = ref<Set<number>>(new Set())
 
 const filterDimension = ref<'topic' | 'book'>('topic')
 const activeTopicId = ref<string>('all')
@@ -202,11 +178,6 @@ const toggleMastered = (id: number) => {
 const togglePointExpand = (id: number) => {
   if (expandedPointIds.value.has(id)) expandedPointIds.value.delete(id)
   else expandedPointIds.value.add(id)
-}
-
-const toggleWrongOnPoint = (id: number) => {
-  if (expandedWrongOnPointIds.value.has(id)) expandedWrongOnPointIds.value.delete(id)
-  else expandedWrongOnPointIds.value.add(id)
 }
 
 // 学生个人随堂笔记 (与官方考点分离的用户专属数据)
@@ -314,67 +285,133 @@ const filteredPoints = computed(() => {
   return list
 })
 
-// 考点关联的错题列表辅助映射
-const wrongItemsByPointId = computed(() => {
-  const map = new Map<number, WrongItem[]>()
-  for (const item of wrongItems.value) {
-    if (item.knowledge_point_id) {
-      const cur = map.get(item.knowledge_point_id) || []
-      cur.push(item)
-      map.set(item.knowledge_point_id, cur)
-    }
+// 识别是否为“被塞进 KaTeX 里的中文逻辑链/文本”（手机端不换行会导致横滚）
+const MATH_CMD_RE = /\\(frac|dfrac|tfrac|sqrt|sum|int|lim|prod|begin|end|matrix|pmatrix|bmatrix|cases|mathbb|mathcal|sin|cos|tan|cot|log|ln|alpha|beta|gamma|delta|theta|lambda|mu|pi|sigma|omega|Delta|Sigma|Omega|vec|overrightarrow|bar|hat|overline|underline|binom|choose)\b/
+
+const isProseFormula = (formula: string): boolean => {
+  const cjkCount = (formula.match(/[\u4e00-\u9fff]/g) || []).length
+  if (cjkCount < 8) return false
+  return !MATH_CMD_RE.test(formula)
+}
+
+const escapeHtml = (s: string): string =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+// 将中文伪公式拆解为可自动换行的脉络标签流（兼容 Web 宽屏与手机竖屏）
+const renderProseFormula = (raw: string): string => {
+  let text = raw.trim()
+  // 展开 \text{...} / \textbf{...} / \mathrm{...}（支持简单单层）
+  for (let i = 0; i < 3; i++) {
+    text = text.replace(/\\(?:text|textbf|mathrm|mathbf)\{([^{}]*)\}/g, '$1')
   }
-  return map
-})
+  text = text
+    .replace(/\\(?:quad|qquad|,|;|:)/g, ' ')
+    .replace(/\\(?:longrightarrow|rightarrow|to)\b/g, '→')
+    .replace(/\\(?:implies|Longrightarrow|Rightarrow)\b/g, '⇒')
+    .replace(/\\(?:iff|Longleftrightarrow|Leftrightarrow)\b/g, '⇔')
+    .replace(/\\times\b/g, '×')
+    .replace(/\\cdot\b/g, '·')
+    .replace(/\\pm\b/g, '±')
+    .replace(/\\neq\b/g, '≠')
+    .replace(/\\le\b/g, '≤')
+    .replace(/\\ge\b/g, '≥')
+    .replace(/\\\{/g, '{')
+    .replace(/\\\}/g, '}')
+    .replace(/\\\\/g, '\n')
+    .trim()
 
-// 按考点重点库专题归集的考点列表 (供错题关联和筛选使用，摆脱教材章节束缚)
-const topicGroupedPoints = computed(() => {
-  const topics = subjectTopics.value
-  const result: Array<{ id: string; name: string; points: KnowledgePoint[] }> = []
-  const assigned = new Set<number>()
-
-  for (const topic of topics) {
-    const matched = points.value.filter(p => !assigned.has(p.id) && topic.match(p))
-    if (matched.length > 0) {
-      matched.forEach(p => assigned.add(p.id))
-      result.push({
-        id: topic.id,
-        name: topic.name,
-        points: matched
-      })
-    }
-  }
-
-  const remaining = points.value.filter(p => !assigned.has(p.id))
-  if (remaining.length > 0) {
-    result.push({
-      id: 'other',
-      name: '核心考点归集',
-      points: remaining
+  const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean)
+  return lines
+    .map((line) => {
+      let labelHtml = ''
+      let rest = line
+      const colonIdx = line.search(/[:：]/)
+      if (colonIdx > 0 && colonIdx <= 18) {
+        const label = escapeHtml(line.slice(0, colonIdx).trim())
+        labelHtml = `<span class="logic-label">${label}</span>`
+        rest = line.slice(colonIdx + 1).trim()
+      }
+      // 按箭头或加号拆分为步骤胶囊（保留连接符）
+      const parts = rest.split(/(\s*(?:→|⇒|⇔|\+)\s*)/).filter(p => p.trim().length > 0)
+      if (parts.length <= 1) {
+        return `<div class="logic-chain-row">${labelHtml}<span class="logic-plain">${escapeHtml(rest)}</span></div>`
+      }
+      const tokensHtml = parts
+        .map((part) => {
+          const t = part.trim()
+          if (t === '→' || t === '⇒' || t === '⇔' || t === '+') {
+            return `<span class="logic-sep">${t}</span>`
+          }
+          return `<span class="logic-chip">${escapeHtml(t)}</span>`
+        })
+        .join('')
+      return `<div class="logic-chain-row">${labelHtml}<div class="logic-chips">${tokensHtml}</div></div>`
     })
-  }
+    .join('')
+}
 
-  return result
-})
+// 判断某条考点是否主要展示中文脉络而非纯数学公式
+const isHumanitiesFormula = (p: KnowledgePoint): boolean => {
+  if (!p.key_formulas) return false
+  const blocks = [...p.key_formulas.matchAll(/\$\$([\s\S]*?)\$\$/g)]
+  if (blocks.length > 0 && blocks.every(m => isProseFormula(m[1]))) return true
+  return ['语文', '历史', '政治', '地理'].includes(p.subject) && !MATH_CMD_RE.test(p.key_formulas)
+}
 
-// 公式与文本渲染
+// 轻量 Markdown（加粗、行内代码、分级列表）+ 智能 KaTeX 公式渲染
 const renderMathAndText = (text: string): string => {
   if (!text) return ''
-  let result = text.replace(/\n/g, '<br/>')
-  result = result.replace(/\$\$([\s\S]*?)\$\$/g, (_, formula) => {
+  const mathTokens: string[] = []
+  const saveToken = (html: string) => {
+    const idx = mathTokens.length
+    mathTokens.push(html)
+    return `\u0000MATH${idx}\u0000`
+  }
+
+  let s = text
+  s = s.replace(/\$\$([\s\S]*?)\$\$/g, (_, formula) => {
+    if (isProseFormula(formula)) {
+      return saveToken(renderProseFormula(formula))
+    }
     try {
-      return katex.renderToString(formula.trim(), { displayMode: true, throwOnError: false })
+      return saveToken(katex.renderToString(formula.trim(), { displayMode: true, throwOnError: false }))
     } catch {
-      return `$$${formula}$$`
+      return saveToken(escapeHtml(`$$${formula}$$`))
     }
   })
-  result = result.replace(/\$([^\$]+?)\$/g, (_, formula) => {
+  s = s.replace(/\$([^\$]+?)\$/g, (_, formula) => {
     try {
-      return katex.renderToString(formula.trim(), { displayMode: false, throwOnError: false })
+      return saveToken(katex.renderToString(formula.trim(), { displayMode: false, throwOnError: false }))
     } catch {
-      return `$${formula}$`
+      return saveToken(escapeHtml(`$${formula}$`))
     }
   })
+
+  // 转义纯文本，避免 XSS
+  s = escapeHtml(s)
+  // 轻量 Markdown: **加粗** 与 `行内代码`
+  s = s.replace(/\*\*([^*]+?)\*\*/g, '<strong class="kp-strong">$1</strong>')
+  s = s.replace(/`([^`]+?)`/g, '<code class="kp-code">$1</code>')
+
+  // 逐行转换为可读性更好的结构化列表（支持 Web 与手机端清晰扫读）
+  const lines = s.split('\n')
+  const renderedLines = lines.map((rawLine) => {
+    const trimmed = rawLine.trim()
+    if (!trimmed) return '<div class="kp-gap"></div>'
+    if (/^\u0000MATH\d+\u0000$/.test(trimmed)) return trimmed
+    const subBullet = trimmed.match(/^[-•·]\s+(.*)$/)
+    if (subBullet) {
+      return `<div class="kp-subli"><span class="kp-dot">•</span><span class="kp-text">${subBullet[1]}</span></div>`
+    }
+    const numbered = trimmed.match(/^(\d+[.、]|[①②③④⑤⑥⑦⑧⑨⑩])\s*(.*)$/)
+    if (numbered) {
+      return `<div class="kp-li"><span class="kp-num">${numbered[1]}</span><span class="kp-text">${numbered[2]}</span></div>`
+    }
+    return `<div class="kp-p">${trimmed}</div>`
+  })
+
+  let result = renderedLines.join('')
+  result = result.replace(/\u0000MATH(\d+)\u0000/g, (_, idx) => mathTokens[Number(idx)] || '')
   return result
 }
 
@@ -497,199 +534,9 @@ const deletePoint = async (p: KnowledgePoint) => {
   }
 }
 
-// -------------------------------------------------------------
-// 4. 错题本模块相关逻辑
-// -------------------------------------------------------------
-const wrongFilterStatus = ref('')
-const wrongSearchQuery = ref('')
-const wrongKpFilter = ref<number | null>(null)
-const blindTestMode = ref(false)
-const revealedMap = ref<Record<number, boolean>>({})
-const expandedWrongIds = ref<Set<number>>(new Set())
-
 // 考点即时抽屉状态
 const drawerVisible = ref(false)
 const drawerPointId = ref<number | null>(null)
-
-const openDrawer = (id: number) => {
-  drawerPointId.value = id
-  drawerVisible.value = true
-}
-
-// 错题统计数据
-const wrongStats = computed(() => {
-  const total = wrongItems.value.length
-  const unmastered = wrongItems.value.filter(i => i.mastery_status === 'unmastered').length
-  const learning = wrongItems.value.filter(i => i.mastery_status === 'learning').length
-  const mastered = wrongItems.value.filter(i => i.mastery_status === 'mastered').length
-  const rate = total > 0 ? Math.round((mastered / total) * 100) : 0
-  return { total, unmastered, learning, mastered, rate }
-})
-
-// 过滤后的错题
-const filteredWrongItems = computed(() => {
-  let list = wrongItems.value
-
-  // 1. 掌握状态
-  if (wrongFilterStatus.value) {
-    list = list.filter(i => i.mastery_status === wrongFilterStatus.value)
-  }
-
-  // 2. 考点过滤
-  if (wrongKpFilter.value) {
-    list = list.filter(i => i.knowledge_point_id === wrongKpFilter.value)
-  }
-
-  // 3. 关键词过滤
-  if (wrongSearchQuery.value.trim()) {
-    const q = wrongSearchQuery.value.trim().toLowerCase()
-    list = list.filter(i =>
-      i.question.toLowerCase().includes(q) ||
-      i.reason.toLowerCase().includes(q) ||
-      (i.knowledge_title && i.knowledge_title.toLowerCase().includes(q))
-    )
-  }
-
-  return list
-})
-
-// 录入与编辑错题
-const addDialogVisible = ref(false)
-const editDialogVisible = ref(false)
-const submittingWrong = ref(false)
-
-const wrongForm = ref({
-  id: 0,
-  subject: props.subject,
-  question: '',
-  reason: '',
-  mastery_status: 'unmastered' as 'unmastered' | 'learning' | 'mastered',
-  review_count: 0,
-  knowledge_point_id: null as number | null
-})
-
-const openAddWrongDialog = (presetKpId?: number | null) => {
-  wrongForm.value = {
-    id: 0,
-    subject: props.subject,
-    question: '',
-    reason: '',
-    mastery_status: 'unmastered',
-    review_count: 0,
-    knowledge_point_id: presetKpId || null
-  }
-  addDialogVisible.value = true
-}
-
-const openEditWrong = (item: WrongItem) => {
-  wrongForm.value = {
-    id: item.id,
-    subject: item.subject,
-    question: item.question,
-    reason: item.reason,
-    mastery_status: item.mastery_status,
-    review_count: item.review_count || 0,
-    knowledge_point_id: item.knowledge_point_id || null
-  }
-  editDialogVisible.value = true
-}
-
-const saveWrongItem = async (isEdit: boolean) => {
-  const textCheck = wrongForm.value.question.replace(/<[^>]+>/g, '').trim()
-  const hasImg = /<img/i.test(wrongForm.value.question)
-  if (!textCheck && !hasImg) {
-    ElMessage.warning('题目内容不能为空')
-    return
-  }
-
-  submittingWrong.value = true
-  try {
-    if (isEdit) {
-      await api.put(`/wrong-items/${wrongForm.value.id}`, {
-        subject: wrongForm.value.subject,
-        question: wrongForm.value.question.trim(),
-        reason: wrongForm.value.reason.trim() || '未注明原因',
-        mastery_status: wrongForm.value.mastery_status,
-        review_count: wrongForm.value.review_count,
-        knowledge_point_id: wrongForm.value.knowledge_point_id
-      })
-      editDialogVisible.value = false
-      ElMessage.success('错题修改成功')
-    } else {
-      await api.post('/wrong-items', {
-        subject: wrongForm.value.subject,
-        question: wrongForm.value.question.trim(),
-        reason: wrongForm.value.reason.trim() || '未注明原因',
-        mastery_status: wrongForm.value.mastery_status,
-        review_count: wrongForm.value.review_count,
-        knowledge_point_id: wrongForm.value.knowledge_point_id
-      })
-      addDialogVisible.value = false
-      ElMessage.success('错题录入成功')
-    }
-    await loadAllData()
-  } catch (err) {
-    ElMessage.error('保存错题失败')
-  } finally {
-    submittingWrong.value = false
-  }
-}
-
-const updateWrongStatus = async (item: WrongItem, newStatus: 'unmastered' | 'learning' | 'mastered') => {
-  if (item.mastery_status === newStatus) return
-  try {
-    await api.put(`/wrong-items/${item.id}`, {
-      mastery_status: newStatus,
-      review_count: (item.review_count || 0) + 1
-    })
-    item.mastery_status = newStatus
-    item.review_count = (item.review_count || 0) + 1
-    ElMessage.success('状态已更新')
-  } catch {
-    ElMessage.error('更新失败')
-  }
-}
-
-const removeWrongItem = async (id: number) => {
-  try {
-    await ElMessageBox.confirm('确定要删除这道错题记录吗？', '删除确认', { type: 'warning' })
-    await api.del(`/wrong-items/${id}`)
-    ElMessage.success('已删除错题')
-    await loadAllData()
-  } catch {
-    // cancelled
-  }
-}
-
-const toggleWrongFold = (id: number) => {
-  if (expandedWrongIds.value.has(id)) {
-    expandedWrongIds.value.delete(id)
-  } else {
-    expandedWrongIds.value.add(id)
-  }
-}
-
-const areAllWrongExpanded = computed(() => {
-  return filteredWrongItems.value.length > 0 && filteredWrongItems.value.every(i => expandedWrongIds.value.has(i.id))
-})
-
-const toggleExpandAllWrong = () => {
-  if (areAllWrongExpanded.value) {
-    expandedWrongIds.value = new Set()
-  } else {
-    expandedWrongIds.value = new Set(filteredWrongItems.value.map(i => i.id))
-  }
-}
-
-// 快速原因预设
-const reasonPresets = ['计算失误', '审题不清', '概念模糊', '公式记错', '缺乏思路', '忽略隐含条件', '步骤不规范']
-const appendReason = (tag: string) => {
-  if (!wrongForm.value.reason) {
-    wrongForm.value.reason = tag
-  } else if (!wrongForm.value.reason.includes(tag)) {
-    wrongForm.value.reason += `、${tag}`
-  }
-}
 
 // -------------------------------------------------------------
 // 5. 学科工具箱与学习资源管理 (Tab 3)
@@ -852,9 +699,6 @@ watch(
   () => {
     loadLocalStatuses()
     loadAllData()
-    wrongFilterStatus.value = ''
-    wrongSearchQuery.value = ''
-    wrongKpFilter.value = null
     knowledgeSearchQuery.value = ''
     activeTopicId.value = 'all'
     activeBook.value = 'all'
@@ -911,15 +755,6 @@ onMounted(() => {
           <button
             type="button"
             class="seg-tab-btn"
-            :class="{ active: activeTab === 'wrong-book' }"
-            @click="switchTab('wrong-book')"
-          >
-            <el-icon><Notebook /></el-icon>
-            <span>错题靶向本 ({{ wrongItems.length }})</span>
-          </button>
-          <button
-            type="button"
-            class="seg-tab-btn"
             :class="{ active: activeTab === 'resources' }"
             @click="switchTab('resources')"
           >
@@ -930,17 +765,7 @@ onMounted(() => {
 
         <!-- 快速录入操作 -->
         <el-button
-          v-if="activeTab === 'wrong-book'"
-          type="primary"
-          size="default"
-          :icon="Plus"
-          class="record-btn"
-          @click="openAddWrongDialog()"
-        >
-          录入错题
-        </el-button>
-        <el-button
-          v-else-if="activeTab === 'knowledge' && appConfig.isMaintenanceMode"
+          v-if="activeTab === 'knowledge' && appConfig.isMaintenanceMode"
           type="primary"
           size="default"
           :icon="Plus"
@@ -1134,32 +959,12 @@ onMounted(() => {
               >
                 {{ p.title }}
               </h3>
+              <div v-if="p.tags && p.tags.length" class="point-tags-inline">
+                <span v-for="(tag, tIdx) in p.tags.slice(0, 3)" :key="tIdx" class="point-tag-chip">{{ tag }}</span>
+              </div>
             </div>
 
             <div class="point-actions-right" @click.stop>
-              <!-- 关联错题徽章 (深度联动核心！) -->
-              <div
-                v-if="wrongItemsByPointId.get(p.id)?.length"
-                class="linked-wrong-badge"
-                :class="{
-                  has_unmastered: wrongItemsByPointId.get(p.id)?.some(w => w.mastery_status === 'unmastered')
-                }"
-                @click="toggleWrongOnPoint(p.id)"
-                :title="expandedWrongOnPointIds.has(p.id) ? '收起关联错题' : '展开查看关联错题'"
-              >
-                <span>🎯 关联 {{ wrongItemsByPointId.get(p.id)?.length }} 道错题</span>
-                <span class="unmastered-dot" v-if="wrongItemsByPointId.get(p.id)?.some(w => w.mastery_status === 'unmastered')">🔴 需复习</span>
-                <span class="mastered-dot" v-else>🟢 全攻克</span>
-              </div>
-              <div
-                v-else
-                class="linked-wrong-empty"
-                @click="openAddWrongDialog(p.id)"
-                title="为此考点录入实战错题"
-              >
-                <span>+ 挂载错题</span>
-              </div>
-
               <!-- 标星 & 掌握 -->
               <button
                 class="action-icon-btn"
@@ -1199,11 +1004,23 @@ onMounted(() => {
             </div>
           </div>
 
+          <!-- 折叠态也露出一句话记忆口诀，手机端通勤速览 -->
+          <div v-if="!expandedPointIds.has(p.id) && p.mnemonic" class="point-mnemonic-peek" @click="togglePointExpand(p.id)">
+            <span class="mnemonic-icon">⚡</span>
+            <span class="mnemonic-text">{{ p.mnemonic }}</span>
+          </div>
+
           <!-- 展开主体 -->
           <div v-show="expandedPointIds.has(p.id)" class="point-body-content">
-            <!-- 核心公式 -->
-            <div v-if="p.key_formulas" class="point-block formula-block">
-              <span class="block-title">📐 核心公式与定理</span>
+            <!-- 一句话口诀/答题模板（可选新字段） -->
+            <div v-if="p.mnemonic" class="point-block mnemonic-block">
+              <span class="block-title">⚡ 记忆口诀 / 速记模板</span>
+              <div class="mnemonic-body">{{ p.mnemonic }}</div>
+            </div>
+
+            <!-- 核心公式 / 核心脉络 -->
+            <div v-if="p.key_formulas" class="point-block formula-block" :class="{ 'is-prose-block': isHumanitiesFormula(p) }">
+              <span class="block-title">{{ isHumanitiesFormula(p) ? '🔑 核心脉络与要点' : '📐 核心公式与定理' }}</span>
               <div class="math-content" v-html="renderMathAndText(p.key_formulas)"></div>
             </div>
 
@@ -1280,50 +1097,6 @@ onMounted(() => {
               </el-button>
             </div>
 
-            <!-- 关联错题就地自测与展开区 -->
-            <div
-              v-if="expandedWrongOnPointIds.has(p.id) && wrongItemsByPointId.get(p.id)?.length"
-              class="point-linked-wrong-panel"
-            >
-              <div class="panel-header">
-                <span class="panel-title">📝 关联错题检视 ({{ wrongItemsByPointId.get(p.id)?.length }} 道)</span>
-                <el-button
-                  size="small"
-                  type="primary"
-                  link
-                  @click="openAddWrongDialog(p.id)"
-                >
-                  + 继续添加这道考点的错题
-                </el-button>
-              </div>
-
-              <div class="linked-wrong-list">
-                <div
-                  v-for="w in wrongItemsByPointId.get(p.id)"
-                  :key="w.id"
-                  class="linked-wrong-card"
-                >
-                  <div class="wrong-card-top">
-                    <span
-                      class="wrong-status-pill"
-                      :class="w.mastery_status"
-                    >
-                      {{ w.mastery_status === 'mastered' ? '🟢 已掌握' : w.mastery_status === 'learning' ? '🟡 练习中' : '🔴 待攻克' }}
-                    </span>
-                    <span class="wrong-reason">错因：{{ w.reason }}</span>
-                    <el-button
-                      size="small"
-                      link
-                      type="primary"
-                      @click="switchTab('wrong-book'); wrongSearchQuery = w.reason"
-                    >
-                      前往错题本攻克 →
-                    </el-button>
-                  </div>
-                  <div class="wrong-question-snippet" v-html="w.question"></div>
-                </div>
-              </div>
-            </div>
           </div>
         </div>
 
@@ -1339,237 +1112,6 @@ onMounted(() => {
         </div>
         <div v-else-if="filteredPoints.length === 0" class="empty-points">
           <span>暂无符合条件的考点</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- ======================================================== -->
-    <!-- TAB 2: 错题靶向本                                         -->
-    <!-- ======================================================== -->
-    <div v-else-if="activeTab === 'wrong-book'" class="wrong-tab-content" v-loading="loadingWrong">
-      <!-- 顶部战况卡片 -->
-      <div class="wrong-dashboard">
-        <div class="stat-capsules">
-          <div
-            class="stat-capsule"
-            :class="{ active: wrongFilterStatus === '' }"
-            @click="wrongFilterStatus = ''"
-          >
-            <span class="num">{{ wrongStats.total }}</span>
-            <span class="lbl">全部错题</span>
-          </div>
-          <div
-            class="stat-capsule unmastered"
-            :class="{ active: wrongFilterStatus === 'unmastered' }"
-            @click="wrongFilterStatus = 'unmastered'"
-          >
-            <span class="num">{{ wrongStats.unmastered }}</span>
-            <span class="lbl">🔴 待攻克</span>
-          </div>
-          <div
-            class="stat-capsule learning"
-            :class="{ active: wrongFilterStatus === 'learning' }"
-            @click="wrongFilterStatus = 'learning'"
-          >
-            <span class="num">{{ wrongStats.learning }}</span>
-            <span class="lbl">🟡 练习中</span>
-          </div>
-          <div
-            class="stat-capsule mastered"
-            :class="{ active: wrongFilterStatus === 'mastered' }"
-            @click="wrongFilterStatus = 'mastered'"
-          >
-            <span class="num">{{ wrongStats.mastered }}</span>
-            <span class="lbl">🟢 已掌握</span>
-          </div>
-        </div>
-
-        <div class="wrong-progress-box">
-          <div class="prog-info">
-            <span>{{ subject }} 错题消灭率</span>
-            <span class="prog-rate">{{ wrongStats.rate }}%</span>
-          </div>
-          <el-progress
-            :percentage="wrongStats.rate"
-            :stroke-width="8"
-            :color="wrongStats.rate >= 80 ? '#10b981' : wrongStats.rate >= 50 ? '#3b82f6' : '#f59e0b'"
-            :show-text="false"
-          />
-        </div>
-      </div>
-
-      <!-- 过滤工具栏 -->
-      <div class="wrong-toolbar">
-        <el-radio-group v-model="wrongFilterStatus" size="small">
-          <el-radio-button value="">全部 ({{ wrongStats.total }})</el-radio-button>
-          <el-radio-button value="unmastered">待攻克 ({{ wrongStats.unmastered }})</el-radio-button>
-          <el-radio-button value="learning">练习中 ({{ wrongStats.learning }})</el-radio-button>
-          <el-radio-button value="mastered">已掌握 ({{ wrongStats.mastered }})</el-radio-button>
-        </el-radio-group>
-
-        <!-- 关联考点筛选器 -->
-        <el-select
-          v-model="wrongKpFilter"
-          placeholder="按考点重点筛选..."
-          size="small"
-          clearable
-          filterable
-          class="kp-filter-select"
-        >
-          <el-option-group
-            v-for="group in topicGroupedPoints"
-            :key="group.id"
-            :label="group.name"
-          >
-            <el-option
-              v-for="p in group.points"
-              :key="p.id"
-              :label="p.title"
-              :value="p.id"
-            />
-          </el-option-group>
-        </el-select>
-
-        <div class="toolbar-right">
-          <!-- 考前盲测模式 -->
-          <div class="blind-switch">
-            <el-switch
-              v-model="blindTestMode"
-              size="small"
-              inline-prompt
-              :active-icon="Hide"
-              :inactive-icon="View"
-            />
-            <span class="switch-lbl">🙈 考前盲测模式</span>
-          </div>
-
-          <button
-            class="expand-all-btn"
-            @click="toggleExpandAllWrong"
-            :title="areAllWrongExpanded ? '点击收起全部错题' : '点击展开全部错题'"
-          >
-            <el-icon><component :is="areAllWrongExpanded ? Folder : FolderOpened" /></el-icon>
-            <span>{{ areAllWrongExpanded ? '全部收起' : '全部展开' }}</span>
-          </button>
-
-          <el-input
-            v-model="wrongSearchQuery"
-            placeholder="搜索错题、错因..."
-            size="small"
-            :prefix-icon="Search"
-            clearable
-            class="wrong-search"
-          />
-        </div>
-      </div>
-
-      <!-- 错题卡片列表 -->
-      <div class="wrong-list">
-        <div
-          v-for="item in filteredWrongItems"
-          :key="item.id"
-          class="wrong-card"
-          :class="{ 'is-mastered': item.mastery_status === 'mastered' }"
-        >
-          <div class="wrong-card-header" @click="toggleWrongFold(item.id)">
-            <div class="header-main-left">
-              <el-icon class="fold-chevron" :class="{ 'is-expanded': expandedWrongIds.has(item.id) }">
-                <ArrowRight />
-              </el-icon>
-
-              <!-- 掌握状态指示徽章 -->
-              <span class="status-indicator-tag" :class="item.mastery_status">
-                {{ item.mastery_status === 'mastered' ? '🟢 已掌握' : item.mastery_status === 'learning' ? '🟡 练习中' : '🔴 待攻克' }}
-              </span>
-
-              <!-- 关联知识点微标 (点击滑出抽屉速查！) -->
-              <div
-                v-if="item.knowledge_point_id"
-                class="point-link-chip"
-                @click.stop="openDrawer(item.knowledge_point_id)"
-                title="点击从右侧滑出该考点公式与名师微课"
-              >
-                <el-icon><Reading /></el-icon>
-                <span>考点：{{ item.knowledge_title || '考点速查' }}</span>
-                <el-icon class="link-arrow"><Right /></el-icon>
-              </div>
-              <div
-                v-else
-                class="point-link-empty"
-                @click.stop="openEditWrong(item)"
-                title="为此题关联核心考点"
-              >
-                <span>+ 关联考点</span>
-              </div>
-
-              <!-- 错因标签 -->
-              <span v-if="!blindTestMode || revealedMap[item.id]" class="reason-tag">
-                错因：{{ item.reason }}
-              </span>
-            </div>
-
-            <div class="header-main-right">
-              <span class="review-badge">复习 {{ item.review_count || 0 }} 次</span>
-
-              <button class="action-btn" @click.stop="openEditWrong(item)" title="编辑错题">
-                <el-icon><Edit /></el-icon>
-              </button>
-              <button class="action-btn delete" @click.stop="removeWrongItem(item.id)" title="删除错题">
-                <el-icon><Delete /></el-icon>
-              </button>
-            </div>
-          </div>
-
-          <!-- 展开内容区 -->
-          <div v-show="expandedWrongIds.has(item.id)" class="wrong-card-body">
-            <!-- 题干正文 (支持富文本与KaTeX) -->
-            <div class="question-content" v-html="renderMathAndText(item.question)"></div>
-
-            <!-- 盲测模式遮罩控制 -->
-            <div v-if="blindTestMode" class="blind-cover-bar">
-              <span v-if="!revealedMap[item.id]" class="blind-hint">已开启考前盲测，错因已隐藏</span>
-              <el-button
-                size="small"
-                type="warning"
-                plain
-                @click="revealedMap[item.id] = !revealedMap[item.id]"
-              >
-                {{ revealedMap[item.id] ? '隐藏错因' : '揭晓错因与解析' }}
-              </el-button>
-            </div>
-
-            <!-- 底部状态快捷更新栏 -->
-            <div class="status-quick-bar">
-              <span class="bar-title">标记当前掌握状态：</span>
-              <div class="status-btn-group">
-                <button
-                  class="status-btn"
-                  :class="{ active: item.mastery_status === 'unmastered' }"
-                  @click="updateWrongStatus(item, 'unmastered')"
-                >
-                  🔴 待攻克
-                </button>
-                <button
-                  class="status-btn"
-                  :class="{ active: item.mastery_status === 'learning' }"
-                  @click="updateWrongStatus(item, 'learning')"
-                >
-                  🟡 练习中
-                </button>
-                <button
-                  class="status-btn"
-                  :class="{ active: item.mastery_status === 'mastered' }"
-                  @click="updateWrongStatus(item, 'mastered')"
-                >
-                  🟢 已攻克
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div v-if="filteredWrongItems.length === 0" class="empty-wrong">
-          <span>暂无符合条件的错题记录</span>
         </div>
       </div>
     </div>
@@ -1888,137 +1430,6 @@ onMounted(() => {
           </div>
         </div>
       </div>
-    </el-dialog>
-
-    <!-- 3. 新增/编辑错题弹窗 -->
-    <el-dialog
-      v-model="addDialogVisible"
-      title="录入新错题"
-      width="680px"
-      destroy-on-close
-    >
-      <el-form :model="wrongForm" label-width="80px">
-        <el-form-item label="所属科目">
-          <el-input :model-value="props.subject" disabled />
-        </el-form-item>
-
-        <el-form-item label="关联考点">
-          <el-select
-            v-model="wrongForm.knowledge_point_id"
-            placeholder="从考点重点库选择考点 (支持搜索，可留空)"
-            clearable
-            filterable
-            style="width: 100%"
-          >
-            <el-option-group
-              v-for="group in topicGroupedPoints"
-              :key="group.id"
-              :label="group.name"
-            >
-              <el-option
-                v-for="p in group.points"
-                :key="p.id"
-                :label="p.title"
-                :value="p.id"
-              />
-            </el-option-group>
-          </el-select>
-        </el-form-item>
-
-        <el-form-item label="题目内容" required>
-          <RichQuestionEditor v-model="wrongForm.question" placeholder="输入题目文字或粘贴题目截图..." />
-        </el-form-item>
-
-        <el-form-item label="错因分析">
-          <div class="reason-preset-row">
-            <span
-              v-for="tag in reasonPresets"
-              :key="tag"
-              class="preset-chip"
-              @click="appendReason(tag)"
-            >
-              + {{ tag }}
-            </span>
-          </div>
-          <el-input
-            v-model="wrongForm.reason"
-            type="textarea"
-            :rows="2"
-            placeholder="分析做错原因与解题盲区..."
-          />
-        </el-form-item>
-
-        <el-form-item label="掌握状态">
-          <el-radio-group v-model="wrongForm.mastery_status">
-            <el-radio value="unmastered">🔴 待攻克</el-radio>
-            <el-radio value="learning">🟡 练习中</el-radio>
-            <el-radio value="mastered">🟢 已掌握</el-radio>
-          </el-radio-group>
-        </el-form-item>
-      </el-form>
-
-      <template #footer>
-        <el-button @click="addDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submittingWrong" @click="saveWrongItem(false)">
-          保存错题
-        </el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 4. 编辑错题弹窗 -->
-    <el-dialog
-      v-model="editDialogVisible"
-      title="编辑错题"
-      width="680px"
-      destroy-on-close
-    >
-      <el-form :model="wrongForm" label-width="80px">
-        <el-form-item label="关联考点">
-          <el-select
-            v-model="wrongForm.knowledge_point_id"
-            placeholder="从考点重点库选择考点"
-            clearable
-            filterable
-            style="width: 100%"
-          >
-            <el-option-group
-              v-for="group in topicGroupedPoints"
-              :key="group.id"
-              :label="group.name"
-            >
-              <el-option
-                v-for="p in group.points"
-                :key="p.id"
-                :label="p.title"
-                :value="p.id"
-              />
-            </el-option-group>
-          </el-select>
-        </el-form-item>
-
-        <el-form-item label="题目内容" required>
-          <RichQuestionEditor v-model="wrongForm.question" />
-        </el-form-item>
-
-        <el-form-item label="错因分析">
-          <el-input v-model="wrongForm.reason" type="textarea" :rows="2" />
-        </el-form-item>
-
-        <el-form-item label="掌握状态">
-          <el-radio-group v-model="wrongForm.mastery_status">
-            <el-radio value="unmastered">🔴 待攻克</el-radio>
-            <el-radio value="learning">🟡 练习中</el-radio>
-            <el-radio value="mastered">🟢 已掌握</el-radio>
-          </el-radio-group>
-        </el-form-item>
-      </el-form>
-
-      <template #footer>
-        <el-button @click="editDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submittingWrong" @click="saveWrongItem(true)">
-          更新错题
-        </el-button>
-      </template>
     </el-dialog>
 
     <!-- 5. 考点添加/编辑弹窗 -->
@@ -4387,6 +3798,263 @@ onMounted(() => {
   .point-video-row {
     margin-top: 2px !important;
   }
+
+  /* 手机端文科脉络卡片不再触发横向滚动 */
+  .formula-block.is-prose-block,
+  .formula-block.is-prose-block .math-content {
+    overflow-x: visible !important;
+  }
+
+  .point-tags-inline {
+    margin-left: 0;
+    margin-top: 4px;
+    width: 100%;
+  }
+
+  .point-mnemonic-peek {
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+
+  .math-content :deep(.logic-chip) {
+    font-size: 12px;
+    padding: 2px 7px;
+  }
+}
+
+/* ========================================================
+ * 考点内容排版升级：轻量 Markdown + 中文脉络自动换行 + 标签/口诀
+ * ======================================================== */
+.point-tags-inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-left: 8px;
+  align-items: center;
+}
+
+.point-tag-chip {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: #4f46e5;
+  background: rgba(99, 102, 241, 0.1);
+  border: 1px solid rgba(99, 102, 241, 0.2);
+}
+
+:global(.dark) .point-tag-chip {
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.2);
+  border-color: rgba(129, 140, 248, 0.35);
+}
+
+.point-mnemonic-peek {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 16px 10px 38px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #b45309;
+  cursor: pointer;
+}
+
+.point-mnemonic-peek .mnemonic-icon {
+  flex-shrink: 0;
+}
+
+:global(.dark) .point-mnemonic-peek {
+  color: #fbbf24;
+}
+
+.mnemonic-block {
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-left: 3px solid #f59e0b;
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+
+.mnemonic-block .block-title {
+  color: #b45309;
+}
+
+.mnemonic-body {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.6;
+  color: #78350f;
+}
+
+:global(.dark) .mnemonic-block {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.32);
+}
+
+:global(.dark) .mnemonic-block .block-title,
+:global(.dark) .mnemonic-body {
+  color: #fde68a;
+}
+
+.formula-block.is-prose-block {
+  background: rgba(99, 102, 241, 0.05);
+  border-color: rgba(99, 102, 241, 0.22);
+}
+
+.formula-block.is-prose-block .block-title {
+  color: #4f46e5;
+}
+
+:global(.dark) .formula-block.is-prose-block {
+  background: rgba(99, 102, 241, 0.12);
+  border-color: rgba(129, 140, 248, 0.3);
+}
+
+:global(.dark) .formula-block.is-prose-block .block-title {
+  color: #a5b4fc;
+}
+
+.math-content :deep(.logic-chain-row) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 0;
+}
+
+.math-content :deep(.logic-chain-row + .logic-chain-row) {
+  border-top: 1px dashed rgba(99, 102, 241, 0.2);
+}
+
+.math-content :deep(.logic-label) {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 12px;
+  font-weight: 700;
+  color: #4338ca;
+  background: rgba(99, 102, 241, 0.12);
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+:global(.dark) .math-content :deep(.logic-label) {
+  color: #c7d2fe;
+  background: rgba(99, 102, 241, 0.26);
+}
+
+.math-content :deep(.logic-chips) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 5px;
+}
+
+.math-content :deep(.logic-chip) {
+  display: inline-block;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  padding: 3px 9px;
+  border-radius: 7px;
+  color: #1e293b;
+  background: #ffffff;
+  border: 1px solid rgba(99, 102, 241, 0.24);
+  word-break: break-word;
+}
+
+:global(.dark) .math-content :deep(.logic-chip) {
+  color: #e2e8f0;
+  background: rgba(30, 41, 59, 0.85);
+  border-color: rgba(129, 140, 248, 0.35);
+}
+
+.math-content :deep(.logic-sep) {
+  font-size: 13px;
+  font-weight: 700;
+  color: #6366f1;
+}
+
+:global(.dark) .math-content :deep(.logic-sep) {
+  color: #818cf8;
+}
+
+.math-content :deep(.logic-plain) {
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: inherit;
+}
+
+.math-content :deep(.kp-p) {
+  margin: 2px 0;
+  line-height: 1.7;
+}
+
+.math-content :deep(.kp-gap) {
+  height: 6px;
+}
+
+.math-content :deep(.kp-li) {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 4px 0;
+  line-height: 1.7;
+}
+
+.math-content :deep(.kp-num) {
+  flex-shrink: 0;
+  font-weight: 700;
+  color: #4f46e5;
+  min-width: 18px;
+}
+
+:global(.dark) .math-content :deep(.kp-num) {
+  color: #a5b4fc;
+}
+
+.math-content :deep(.kp-subli) {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 2px 0 2px 16px;
+  line-height: 1.65;
+  opacity: 0.94;
+}
+
+.math-content :deep(.kp-dot) {
+  flex-shrink: 0;
+  color: #6366f1;
+  font-weight: 700;
+}
+
+.math-content :deep(.kp-text) {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.math-content :deep(.kp-strong) {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+:global(.dark) .math-content :deep(.kp-strong) {
+  color: #f8fafc;
+}
+
+.math-content :deep(.kp-code) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(99, 102, 241, 0.1);
+  color: #4338ca;
+}
+
+:global(.dark) .math-content :deep(.kp-code) {
+  background: rgba(99, 102, 241, 0.25);
+  color: #c7d2fe;
 }
 
 </style>

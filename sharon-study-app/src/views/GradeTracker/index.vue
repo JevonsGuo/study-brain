@@ -461,10 +461,10 @@ const saveGoals = async () => {
   }
 }
 
-// 直通错题本专区
+// 直通学科考点库
 const jumpToWrongBook = (subj: string) => {
   showSubjectDialog.value = false
-  router.push(`/wrong-book/${encodeURIComponent(subj)}`)
+  router.push(`/subjects/${encodeURIComponent(subj)}`)
 }
 
 // 打开单科详情分析弹窗
@@ -1384,7 +1384,7 @@ window.addEventListener('resize', () => {
             class="go-wrongbook-btn"
             @click="jumpToWrongBook(activeSubjectStat.subject)"
           >
-            🔴 立即前往攻克{{ activeSubjectStat.subject }}错题
+            📚 前往复习{{ activeSubjectStat.subject }}考点
           </el-button>
         </div>
 

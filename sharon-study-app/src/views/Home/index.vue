@@ -15,9 +15,7 @@ import {
   Postcard,
   TrendCharts,
   Timer,
-  MagicStick,
   Compass,
-  DocumentDelete,
   Check,
   Plus,
   ArrowRight,
@@ -68,7 +66,6 @@ const tomorrowWeather = ref<WeatherData | null>(null)
 const weatherLoading = ref(true)
 const todayStats = ref<DayStats>({ total: 0, done: 0 })
 const todayPlans = ref<HomePlanItem[]>([])
-const wrongItemsCount = ref(0)
 const wordMasteredCount = ref(0)
 const plansLoading = ref(false)
 
@@ -135,14 +132,6 @@ const modules = [
     tag: "考点精讲"
   },
   {
-    title: "错题靶向",
-    desc: "错因深度归因诊断，靶向击破弱项盲区",
-    icon: DocumentDelete,
-    color: "#e11d48",
-    path: "/subjects?tab=wrong-book",
-    tag: "弱项攻坚"
-  },
-  {
     title: "英语单词",
     desc: "高考3500词与考纲核心词，艾宾浩斯科学记忆",
     icon: Postcard,
@@ -159,28 +148,12 @@ const modules = [
     tag: "静心自习"
   },
   {
-    title: "脑力工坊",
-    desc: "8款益智小游戏，课间快速激活大脑思维",
-    icon: MagicStick,
-    color: "#7c3aed",
-    path: "/brain-gym",
-    tag: "思维训练"
-  },
-  {
     title: "成绩追踪",
     desc: "记录大考成绩，学科雷达分析与提分目标",
     icon: TrendCharts,
     color: "#db2777",
     path: "/grade-tracker",
     tag: "学情诊断"
-  },
-  {
-    title: "优质资源",
-    desc: "精选历年高考真题、思维导图与备考锦囊",
-    icon: Compass,
-    color: "#2563eb",
-    path: "/resources",
-    tag: "真题导图"
   },
 ]
 
@@ -402,17 +375,8 @@ const goToSubject = (sub: string) => {
   router.push(`/subjects/${encodeURIComponent(sub)}`)
 }
 
-// 加载学情概览数据（错题数与单词统计）
+// 加载学情概览数据（单词统计）
 const fetchOverviewData = async () => {
-  try {
-    const wrongList = await api.get("/wrong-items")
-    if (Array.isArray(wrongList)) {
-      wrongItemsCount.value = wrongList.length
-    }
-  } catch {
-    wrongItemsCount.value = 0
-  }
-
   try {
     const wordStats = (await api.get("/words/stats")) as any
     if (wordStats && typeof wordStats.masteredCount === "number") {
@@ -774,18 +738,9 @@ onUnmounted(() => {
               <span class="rail-icon-box rail-bg-emerald"><el-icon :size="15"><Postcard /></el-icon></span>
               <span class="rail-text">背单词</span>
             </button>
-            <button type="button" class="rail-chip" @click="$router.push('/subjects?tab=wrong-book')">
-              <span class="rail-icon-box rail-bg-rose"><el-icon :size="15"><DocumentDelete /></el-icon></span>
-              <span class="rail-text">错题靶向</span>
-              <span class="rail-counter" v-if="wrongItemsCount > 0">{{ wrongItemsCount }}</span>
-            </button>
             <button type="button" class="rail-chip" @click="$router.push('/subjects')">
               <span class="rail-icon-box rail-bg-indigo"><el-icon :size="15"><Reading /></el-icon></span>
               <span class="rail-text">学科考点</span>
-            </button>
-            <button type="button" class="rail-chip" @click="$router.push('/brain-gym')">
-              <span class="rail-icon-box rail-bg-cyan"><el-icon :size="15"><MagicStick /></el-icon></span>
-              <span class="rail-text">脑力特训</span>
             </button>
           </div>
         </div>
@@ -807,7 +762,7 @@ onUnmounted(() => {
           <!-- 1. 学科考点直达通道 -->
           <div class="quick-subjects-card">
             <div class="side-card-header">
-              <span class="side-card-title">考点直达与错题本</span>
+              <span class="side-card-title">学科考点直达</span>
               <span class="side-card-badge">直达阅读</span>
             </div>
             <div class="subject-chips-wrap">
@@ -824,18 +779,6 @@ onUnmounted(() => {
                   :style="{ backgroundColor: subjectColors[sub] || '#6366f1' }"
                 ></span>
                 <span class="chip-name">{{ sub }}</span>
-              </button>
-
-              <!-- 错题靶向特殊按钮 -->
-              <button
-                type="button"
-                class="subject-chip-btn wrong-chip-btn"
-                @click="$router.push('/subjects?tab=wrong-book')"
-                title="查看并复习错题本"
-              >
-                <el-icon :size="13"><DocumentDelete /></el-icon>
-                <span class="chip-name">错题本</span>
-                <span class="wrong-badge" v-if="wrongItemsCount > 0">{{ wrongItemsCount }}</span>
               </button>
             </div>
           </div>
@@ -858,15 +801,6 @@ onUnmounted(() => {
               </div>
               <div class="m-value">{{ progressPct }}<span class="m-unit">%</span></div>
               <div class="m-sub">{{ todayStats.done }}/{{ todayStats.total }} 项已达成</div>
-            </div>
-
-            <div class="milestone-box" @click="$router.push('/subjects?tab=wrong-book')">
-              <div class="milestone-top">
-                <span class="m-label">待突破错题</span>
-                <el-icon :size="14" class="m-icon icon-rose"><DocumentDelete /></el-icon>
-              </div>
-              <div class="m-value">{{ wrongItemsCount }}<span class="m-unit">题</span></div>
-              <div class="m-sub">定期巩固错因归因</div>
             </div>
 
             <div class="milestone-box" @click="$router.push('/word-card')">

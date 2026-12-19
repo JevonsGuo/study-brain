@@ -13,10 +13,8 @@ import {
 import { SUBJECT_METAS } from '../../utils/gaokaoTopics'
 import {
   Reading,
-  Notebook,
   Right,
   RefreshRight,
-  Plus,
   Check,
   Filter
 } from '@element-plus/icons-vue'
@@ -26,16 +24,6 @@ interface KnowledgePoint {
   subject: string
   title: string
 }
-
-interface WrongItem {
-  id: number
-  subject: string
-  mastery_status: 'unmastered' | 'learning' | 'mastered'
-}
-
-const emit = defineEmits<{
-  (e: 'open-add-dialog', subject?: string): void
-}>()
 
 const router = useRouter()
 const appConfig = useAppConfigStore()
@@ -96,7 +84,6 @@ const displayedSubjects = computed(() => {
 
 const loading = ref(false)
 const allPoints = ref<KnowledgePoint[]>([])
-const allWrongItems = ref<WrongItem[]>([])
 
 const starredPointIds = ref<Set<number>>(new Set())
 const masteredPointIds = ref<Set<number>>(new Set())
@@ -117,12 +104,8 @@ const fetchData = async (silent = false) => {
   if (!silent) loading.value = true
   loadLocalStatuses()
   try {
-    const [pointsRes, wrongRes] = await Promise.all([
-      api.get('/knowledge'),
-      api.get('/wrong-items')
-    ])
+    const pointsRes = await api.get('/knowledge')
     allPoints.value = (pointsRes as KnowledgePoint[]) || []
-    allWrongItems.value = (wrongRes as WrongItem[]) || []
   } catch (err) {
     console.error('Failed to fetch subject hub data', err)
   } finally {
@@ -144,22 +127,10 @@ const overallStats = computed(() => {
   const masteredPoints = scopedPoints.filter(p => masteredPointIds.value.has(p.id)).length
   const pointRate = totalPoints > 0 ? Math.round((masteredPoints / totalPoints) * 100) : 0
 
-  const scopedWrongs = allWrongItems.value.filter(w => targetSubjectSet.has(w.subject))
-  const totalWrong = scopedWrongs.length
-  const unmasteredWrong = scopedWrongs.filter(w => w.mastery_status === 'unmastered').length
-  const learningWrong = scopedWrongs.filter(w => w.mastery_status === 'learning').length
-  const masteredWrong = scopedWrongs.filter(w => w.mastery_status === 'mastered').length
-  const wrongRate = totalWrong > 0 ? Math.round((masteredWrong / totalWrong) * 100) : 0
-
   return {
     totalPoints,
     masteredPoints,
-    pointRate,
-    totalWrong,
-    unmasteredWrong,
-    learningWrong,
-    masteredWrong,
-    wrongRate
+    pointRate
   }
 })
 
@@ -170,26 +141,14 @@ const getSubjectData = (sub: string) => {
   const masteredPoints = points.filter(p => masteredPointIds.value.has(p.id)).length
   const pointRate = totalPoints > 0 ? Math.round((masteredPoints / totalPoints) * 100) : 0
 
-  const wrongs = allWrongItems.value.filter(w => w.subject === sub)
-  const totalWrong = wrongs.length
-  const unmasteredWrong = wrongs.filter(w => w.mastery_status === 'unmastered').length
-  const learningWrong = wrongs.filter(w => w.mastery_status === 'learning').length
-  const masteredWrong = wrongs.filter(w => w.mastery_status === 'mastered').length
-  const wrongRate = totalWrong > 0 ? Math.round((masteredWrong / totalWrong) * 100) : 0
-
   return {
     totalPoints,
     masteredPoints,
-    pointRate,
-    totalWrong,
-    unmasteredWrong,
-    learningWrong,
-    masteredWrong,
-    wrongRate
+    pointRate
   }
 }
 
-const goToSubject = (sub: string, tab: 'knowledge' | 'wrong-book' = 'knowledge') => {
+const goToSubject = (sub: string, tab: 'knowledge' = 'knowledge') => {
   router.push(`/subjects/${encodeURIComponent(sub)}?tab=${tab}`)
 }
 
@@ -217,11 +176,11 @@ onMounted(fetchData)
       <div class="hero-main-content">
         <div class="hero-badge-row">
           <span class="hero-badge">🎯 上海新高考 · 9大学科全景中心</span>
-          <span class="hero-subbadge">双核驱动 · 考点精讲 × 错题靶向治理</span>
+          <span class="hero-subbadge">教材书架 · 考点精讲与个人笔记</span>
         </div>
         <h1 class="hero-title">学科中心 · 9大学科全景学情工作台</h1>
         <p class="hero-desc">
-          以学科为核心归集全科知识点与实战错题，消灭认知盲区，实现“学理、练题、溯源补漏”一体化闭环。
+          以学科为核心归集全科教材考点与个人学习笔记，沉浸式宽屏阅读，梳理知识脉络。
         </p>
 
         <!-- 双核总览看板 -->
@@ -245,36 +204,8 @@ onMounted(fetchData)
             </div>
           </div>
 
-          <!-- 错题攻克维度看板 -->
-          <div class="overview-capsule wrong-capsule">
-            <div class="capsule-icon-box">
-              <el-icon class="capsule-icon"><Notebook /></el-icon>
-            </div>
-            <div class="capsule-info">
-              <div class="capsule-title">
-                {{ filterMode === 'all' ? '全科实战错题集' : filterMode === 'my3plus3' ? '3+3 实战错题集' : '自选副科错题集' }}
-              </div>
-              <div class="capsule-metric-row">
-                <span class="metric-num">{{ overallStats.totalWrong }}</span>
-                <span class="metric-label">道记录错题</span>
-                <span class="metric-divider">/</span>
-                <span class="metric-unmastered">🔴 {{ overallStats.unmasteredWrong }} 待攻克</span>
-                <span class="metric-badge green">{{ overallStats.wrongRate }}% 消灭</span>
-              </div>
-            </div>
-          </div>
-
           <!-- 快捷操作区 -->
           <div class="overview-actions">
-            <el-button
-              type="primary"
-              size="default"
-              :icon="Plus"
-              class="quick-record-btn"
-              @click="emit('open-add-dialog')"
-            >
-              录入错题
-            </el-button>
             <el-button
               :icon="RefreshRight"
               circle
@@ -426,29 +357,6 @@ onMounted(fetchData)
                 :style="{ width: `${getSubjectData(s).pointRate}%` }"
               ></div>
             </div>
-
-            <!-- 错题指标行 -->
-            <div class="metric-row wrong-row">
-              <div class="metric-label-group">
-                <el-icon class="row-icon"><Notebook /></el-icon>
-                <span class="row-title">错题治理</span>
-              </div>
-              <div class="metric-values">
-                <span class="val-text">
-                  共 <strong>{{ getSubjectData(s).totalWrong }}</strong> 题
-                  <span v-if="getSubjectData(s).unmasteredWrong > 0" class="unmastered-alert">
-                    (🔴 {{ getSubjectData(s).unmasteredWrong }} 待攻克)
-                  </span>
-                </span>
-                <span class="val-rate green">{{ getSubjectData(s).wrongRate }}%</span>
-              </div>
-            </div>
-            <div class="progress-track">
-              <div
-                class="progress-fill wrong-fill"
-                :style="{ width: `${getSubjectData(s).wrongRate}%` }"
-              ></div>
-            </div>
           </div>
 
           <!-- 重点专题热点预览标签 -->
@@ -471,15 +379,6 @@ onMounted(fetchData)
             >
               <el-icon><Reading /></el-icon>
               <span>考点库 ({{ getSubjectData(s).totalPoints }})</span>
-            </button>
-
-            <button
-              class="sub-action-btn wrong-btn"
-              @click.stop="goToSubject(s, 'wrong-book')"
-              title="进入错题靶向本"
-            >
-              <el-icon><Notebook /></el-icon>
-              <span>错题本 ({{ getSubjectData(s).totalWrong }})</span>
             </button>
 
             <div class="enter-arrow-box" title="进入学科工作台">

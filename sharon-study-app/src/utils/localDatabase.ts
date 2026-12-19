@@ -541,20 +541,6 @@ class LocalDatabase {
     return { ok: true }
   }
 
-  // ================= 模块 4.05: 网络优质精选资源库 (Curated Resources) =================
-  async getCuratedResources(category?: string, tag?: string) {
-    const list = await this.loadPublicJson<any[]>('curated-resources.json').catch(() => [])
-    let filtered = list
-    if (tag && tag !== 'all') {
-      filtered = filtered.filter(item => item.tag === tag || item.tag_name === tag)
-    }
-    if (category && category !== 'all') {
-      filtered = filtered.filter(item => item.category === category)
-    }
-    filtered.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))
-    return filtered
-  }
-
   // ================= 模块 4.1: 官方公共 JSON 数据导出与发布工具 =================
   async exportConsolidatedKnowledgeJson(): Promise<string> {
     const all = await this.getKnowledgePoints()
@@ -1181,28 +1167,14 @@ class LocalDatabase {
     const custom_knowledge = await this.getAll('custom_knowledge')
     const custom_resources = await this.getAll('custom_resources')
 
-    // 收集脑力工坊全部 8 款益智游戏历史最佳纪录与训练时长统计
-    const braingym_records: Record<string, any> = {}
+    // 收集学科中心收藏与已掌握知识点
     const points_mastery: Record<string, any> = {}
-    const gameKeyWords = [
-      'braingym',
-      'schulte',
-      '2048',
-      'sudoku',
-      'klotski',
-      'arrow',
-      'minesweeper',
-      'memory',
-      'hanoi'
-    ]
     if (typeof localStorage !== 'undefined') {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i)
         if (!key) continue
         const lowerKey = key.toLowerCase()
-        if (gameKeyWords.some(w => lowerKey.includes(w))) {
-          braingym_records[key] = localStorage.getItem(key)
-        } else if (
+        if (
           lowerKey.includes('starred_points') ||
           lowerKey.includes('mastered_points')
         ) {
@@ -1227,7 +1199,6 @@ class LocalDatabase {
       daily_config,
       custom_knowledge,
       custom_resources,
-      braingym_records,
       points_mastery
     }
   }
@@ -1269,22 +1240,6 @@ class LocalDatabase {
     }
     if (Array.isArray(backup.custom_resources)) {
       for (const item of backup.custom_resources) await this.putItem('custom_resources', item)
-    }
-
-    // 恢复脑力工坊各游戏历史最佳纪录与统计
-    if (backup.braingym_records && typeof backup.braingym_records === 'object' && typeof localStorage !== 'undefined') {
-      for (const [key, val] of Object.entries(backup.braingym_records)) {
-        if (val !== null && val !== undefined) {
-          localStorage.setItem(key, String(val))
-          if (key.startsWith('sharon_')) {
-            const studyKey = 'study_' + key.slice('sharon_'.length)
-            localStorage.setItem(studyKey, String(val))
-          } else if (key.startsWith('study_')) {
-            const sharonKey = 'sharon_' + key.slice('study_'.length)
-            localStorage.setItem(sharonKey, String(val))
-          }
-        }
-      }
     }
 
     // 恢复学科中心收藏与已掌握知识点
